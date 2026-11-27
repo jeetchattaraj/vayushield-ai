@@ -96,6 +96,29 @@ def get_genai_client(api_key: str):
         http_options=types.HttpOptions(api_version="v1beta"),
     )
 
+import time
+
+MODELS_TO_TRY = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+
+
+def generate_with_fallback(client, contents, config=None):
+    last_error = None
+    for model_name in MODELS_TO_TRY:
+        for _ in range(2):
+            try:
+                return client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+            except Exception as e:
+                last_error = e
+                if "503" in str(e) or "429" in str(e):
+                    time.sleep(1.5)
+                    continue
+                raise e
+    raise last_error
+
 def clean_pdf_text(text: str) -> str:
     replacements = {
         "—": "-",
