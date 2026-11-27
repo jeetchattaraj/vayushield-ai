@@ -416,16 +416,19 @@ if st.session_state.plan:
                             f"You are VayuShield AI. User's profile:\n{st.session_state.user_context}\n\n"
                             f"Answer this follow-up question concisely, practically, and explain the direct health/emission impact:\n{user_q}"
                         )
-                        ans = client.models.generate_content(
-                            model="gemini-2.5-flash",
+                        ans = generate_with_fallback(
+                            client,
                             contents=chat_prompt,
                         )
                         reply = ans.text
                         st.markdown(reply)
                         st.session_state.chat_history.append({"role": "assistant", "content": reply})
                     except Exception as e:
-                        st.error(f"Error: {e}")
-
+                        if "503" in str(e) or "429" in str(e):
+                            st.warning("⏳ Gemini servers are experiencing high traffic right now. Please try again in 5–10 seconds.")
+                        else:
+                            st.error(f"Error: {e}")
+                            
 else:
     st.markdown(
         """
