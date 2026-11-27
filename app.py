@@ -98,7 +98,7 @@ def get_genai_client(api_key: str):
 
 import time
 
-MODELS_TO_TRY = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+MODELS_TO_TRY = ["gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.5-flash"]
 
 
 def generate_with_fallback(client, contents, config=None):
@@ -298,8 +298,8 @@ if generate_btn:
         with st.spinner("Analyzing local smog conditions & crafting your family action plan..."):
             try:
                 client = get_genai_client(api_key)
-                response = client.models.generate_content(
-                    model="gemini-2.5-flash",
+                response = generate_with_fallback(
+                    client,
                     contents=prompt,
                     config=types.GenerateContentConfig(
                         response_mime_type="application/json",
