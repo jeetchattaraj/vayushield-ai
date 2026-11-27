@@ -1,78 +1,119 @@
+"""Automated unit tests for VayuShield AI schemas, services, and accessibility."""
+
+from unittest.mock import MagicMock
+
 import pytest
-from app import (
-    AirQualityPlan,
-    IndoorHack,
-    RoutineSlot,
-    SustainableSwap,
+
+from accessibility import (
+    get_accessibility_css,
+    render_aria_status,
+    render_main_landmark_html,
+    render_skip_link_html,
+)
+from schemas import AirQualityPlan, IndoorHack, RoutineItem, SustainableSwap
+from services import (
     clean_pdf_text,
-    generate_pdf,
-    get_aqi_color,
+    generate_pdf_report,
+    generate_with_fallback,
+    get_aqi_status,
 )
 
 
-def sample_plan() -> AirQualityPlan:
+def _sample_plan() -> AirQualityPlan:
+    """Create a valid sample AirQualityPlan for testing."""
     return AirQualityPlan(
-        risk_level="Severe",
-        summary_advice="Avoid outdoor morning walks and use wet mopping indoors.",
-        estimated_exposure_drop_pct=55,
-        estimated_weekly_co2_saved_kg=12.5,
+        smog_risk_level="Severe",
+        est_pm25_exposure_drop="-55%",
+        est_weekly_co2_saved="42.5 kg",
+        executive_summary="Keep windows sealed during peak inversion and shift exercise indoors.",
         daily_routine=[
-            RoutineSlot(
-                time_window="6:00 AM - 9:00 AM",
-                recommended_action="Stay indoors and do light stretching.",
-                direct_impact="Avoids peak morning smog inversion.",
+            RoutineItem(
+                time_block="6:00 AM - 9:00 AM",
+                action="Cancel outdoor walks and seal door gaps.",
+                direct_impact="Prevents peak morning PM2.5 inhalation.",
             )
         ],
         indoor_hacks=[
             IndoorHack(
-                title="Wet Mopping",
-                budget_tier="Zero-Cost",
-                instructions="Mop floors daily instead of dry sweeping.",
-                direct_impact="Traps settled PM2.5 dust.",
+                title="Frequent Damp Mopping",
+                cost_tier="Zero-Cost",
+                instructions="Mop floors twice daily with a damp microfiber cloth.",
+                direct_impact="Prevents settled particulate dust from re-entering the air.",
             )
         ],
         sustainable_swaps=[
             SustainableSwap(
                 current_habit="Solo petrol car commute",
-                sustainable_alternative="Metro or carpooling",
-                health_impact="Reduces direct traffic fume inhalation.",
-                environmental_impact="Saves ~10 kg CO2 per week.",
+                sustainable_swap="Metro transit or carpool",
+                health_impact="Cuts in-cabin traffic pollution exposure.",
+                environmental_impact="Saves ~35 kg CO2 weekly.",
             )
         ],
-        community_advisory="Dear neighbors, AQI is severe today. Please avoid burning waste and carpool where possible.",
+        community_advisory="Dear Neighbors, AQI is severe today. Let us avoid car idling.",
     )
 
 
-def test_get_aqi_color():
-    assert "Good" in get_aqi_color(80)
-    assert "Moderate" in get_aqi_color(150)
-    assert "Poor" in get_aqi_color(250)
-    assert "Very Poor" in get_aqi_color(350)
-    assert "Severe" in get_aqi_color(450)
+@pytest.mark.parametrize(
+    "aqi,expected_label",
+    [
+        (40, "Good"),
+        (85, "Satisfactory"),
+        (160, "Moderate"),
+        (250, "Poor"),
+        (350, "Very Poor"),
+        (480, "Severe (Smog Alert)"),
+    ],
+)
+def test_get_aqi_status(aqi: int, expected_label: str) -> None:
+    """Verify AQI thresholds map to the correct color-blind-safe text labels."""
+    label, icon = get_aqi_status(aqi)
+    assert label == expected_label
+    assert isinstance(icon, str) and len(icon) > 0
 
 
-def test_clean_pdf_text():
-    raw = "Save ₹500 — reduce CO₂ & O₃ “emissions” • daily"
+def test_clean_pdf_text_sanitizes_unicode() -> None:
+    """Verify smart punctuation and symbols are converted to Latin-1 safe characters."""
+    raw = "Save 40 kg CO₂ — “zero-cost” & ₹500 • done"
     cleaned = clean_pdf_text(raw)
-    assert "Rs.500" in cleaned
     assert "CO2" in cleaned
-    assert "O3" in cleaned
-    assert "₹" not in cleaned
+    assert "Rs. 500" in cleaned
     assert "—" not in cleaned
 
 
-def test_air_quality_plan_schema():
-    plan = sample_plan()
-    assert plan.risk_level == "Severe"
-    assert 10 <= plan.estimated_exposure_drop_pct <= 80
-    assert len(plan.daily_routine) == 1
-    assert len(plan.indoor_hacks) == 1
-    assert len(plan.sustainable_swaps) == 1
-
-
-def test_generate_pdf_output():
-    plan = sample_plan()
-    pdf_bytes = generate_pdf(plan, city="Delhi NCR", aqi=380)
+def test_generate_pdf_report_returns_valid_pdf_bytes() -> None:
+    """Verify PDF generation outputs non-empty valid PDF bytes."""
+    pdf_bytes = generate_pdf_report("Delhi NCR", 500, _sample_plan())
     assert isinstance(pdf_bytes, bytes)
-    assert len(pdf_bytes) > 500
     assert pdf_bytes.startswith(b"%PDF")
+    assert len(pdf_bytes) > 500
+
+
+def test_generate_with_fallback_recovers_from_404_and_503() -> None:
+    """Verify fallback skips 404 models and retries 503 before succeeding."""
+    mock_client = MagicMock()
+    mock_response = MagicMock(text="ok")
+    mock_client.models.generate_content.side_effect = [
+        Exception("404 NOT_FOUND"),
+        Exception("503 UNAVAILABLE"),
+        mock_response,
+    ]
+    result = generate_with_fallback(mock_client, contents="test prompt")
+    assert result.text == "ok"
+    assert mock_client.models.generate_content.call_count == 3
+
+
+def test_accessibility_css_and_landmarks() -> None:
+    """Verify WCAG CSS modes, skip link, main landmark, and XSS-safe ARIA status."""
+    css_hc = get_accessibility_css(high_contrast=True, large_text=True)
+    assert "font-size: 19px" in css_hc
+    assert "#000000" in css_hc
+    assert "focus-visible" in css_hc
+    assert "prefers-reduced-motion" in css_hc
+
+    assert 'href="#main-content"' in render_skip_link_html()
+    assert 'role="main"' in render_main_landmark_html()
+
+    aria_html = render_aria_status("Summary", "<script>alert(1)</script>")
+    assert 'role="status"' in aria_html
+    assert 'aria-live="polite"' in aria_html
+    assert "<script>" not in aria_html
