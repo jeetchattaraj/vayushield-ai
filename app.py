@@ -98,7 +98,7 @@ def get_genai_client(api_key: str):
 
 import time
 
-MODELS_TO_TRY = ["gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.5-flash"]
+MODELS_TO_TRY = ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
 
 
 def generate_with_fallback(client, contents, config=None):
@@ -113,7 +113,10 @@ def generate_with_fallback(client, contents, config=None):
                 )
             except Exception as e:
                 last_error = e
-                if "503" in str(e) or "429" in str(e):
+                err_str = str(e)
+                if "404" in err_str:
+                    break  # Skip unavailable model and try next
+                if "503" in err_str or "429" in err_str:
                     time.sleep(1.5)
                     continue
                 raise e
