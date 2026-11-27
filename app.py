@@ -1,8 +1,9 @@
 """VayuShield AI: Accessible Urban Air Quality Assistant built with Streamlit & Gemini."""
 
 from html import escape
+import logging
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, Final, List
 
 import streamlit as st
 from google.genai import types
@@ -21,29 +22,71 @@ from services import (
     get_genai_client,
 )
 
+logger = logging.getLogger(__name__)
+
+DEFAULT_CITY: Final[str] = "Delhi NCR"
+DEFAULT_AQI: Final[int] = 500
+HOUSEHOLD_OPTIONS: Final[List[str]] = [
+    "Adults",
+    "Senior Citizens (60+)",
+    "Young Kids (<10 yrs)",
+    "Asthma / Allergy Patient",
+    "Pets",
+]
+COMMUTE_OPTIONS: Final[List[str]] = [
+    "Petrol/Diesel Car (Solo)",
+    "Two-Wheeler / Scooter",
+    "Public Transit (Metro/Bus)",
+    "Carpool / Cab",
+    "Work From Home",
+]
+OUTDOOR_OPTIONS: Final[List[str]] = [
+    "Early Morning Walk/Jog",
+    "Evening Park / Sports",
+    "School Drop-off / Pick-up",
+    "Mostly Indoors",
+]
+BUDGET_OPTIONS: Final[List[str]] = [
+    "Zero-Cost & DIY First",
+    "Balanced (Low-Cost + Gadgets)",
+]
+
+
+@st.cache_resource
+def get_cached_genai_client(api_key: str) -> Any:
+    """Cache and reuse the Google GenAI client across Streamlit reruns."""
+    return get_genai_client(api_key)
+
+
+@st.cache_data
+def get_cached_accessibility_css(high_contrast: bool, large_text: bool) -> str:
+    """Cache generated WCAG CSS to avoid recomputing strings on every rerun."""
+    return get_accessibility_css(high_contrast=high_contrast, large_text=large_text)
+
 
 def get_api_key() -> str:
     """Retrieve the Gemini API key securely from Streamlit secrets or environment."""
     try:
         if "GEMINI_API_KEY" in st.secrets:
             return str(st.secrets["GEMINI_API_KEY"])
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Streamlit secrets not configured locally: %s", exc)
     return os.environ.get("GEMINI_API_KEY", "")
 
 
 def init_session_state() -> None:
     """Initialize required Streamlit session state keys."""
-    if "plan" not in st.session_state:
-        st.session_state.plan = None
-    if "chat_history" not in st.session_state:
-        st.session_state.chat_history = []
-    if "user_context" not in st.session_state:
-        st.session_state.user_context = ""
-    if "last_city" not in st.session_state:
-        st.session_state.last_city = "Delhi NCR"
-    if "last_aqi" not in st.session_state:
-        st.session_state.last_aqi = 500
+    defaults: Dict[str, Any] = {
+        "plan": None,
+        "pdf_bytes": None,
+        "chat_history": [],
+        "user_context": "",
+        "last_city": DEFAULT_CITY,
+        "last_aqi": DEFAULT_AQI,
+    }
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
 
 
 def build_plan_prompt(profile: Dict[str, Any]) -> str:
@@ -94,14 +137,14 @@ def render_sidebar() -> Dict[str, Any]:
         st.subheader("📍 Location & Air Quality")
         city = st.text_input(
             "City / Locality",
-            value="Delhi NCR",
+            value=DEFAULT_CITY,
             help="Enter your city or neighborhood to localize smog timing and commute advice.",
         )
         aqi = st.slider(
             "Current Local AQI",
             min_value=50,
             max_value=500,
-            value=500,
+            value=DEFAULT_AQI,
             step=10,
             help="Set your area's current Air Quality Index (50 = Good, 500 = Severe).",
         )
@@ -114,43 +157,20 @@ def render_sidebar() -> Dict[str, Any]:
         st.subheader("👨‍👩‍👧‍👦 Family & Health Profile")
         members: List[str] = st.multiselect(
             "Household Members",
-            options=[
-                "Adults",
-                "Senior Citizens (60+)",
-                "Young Kids (<10 yrs)",
-                "Asthma / Allergy Patient",
-                "Pets",
-            ],
-            default=[
-                "Adults",
-                "Senior Citizens (60+)",
-                "Young Kids (<10 yrs)",
-                "Asthma / Allergy Patient",
-                "Pets",
-            ],
+            options=HOUSEHOLD_OPTIONS,
+            default=HOUSEHOLD_OPTIONS,
             help="Select all groups living in your home so health precautions are personalized.",
         )
 
         st.subheader("🚗 Lifestyle & Commute")
         commute = st.selectbox(
             "Primary Daily Commute",
-            options=[
-                "Petrol/Diesel Car (Solo)",
-                "Two-Wheeler / Scooter",
-                "Public Transit (Metro/Bus)",
-                "Carpool / Cab",
-                "Work From Home",
-            ],
+            options=COMMUTE_OPTIONS,
             help="Choose your main daily travel mode for tailored emission-reduction swaps.",
         )
         outdoor_routine = st.selectbox(
             "Outdoor Routine",
-            options=[
-                "Early Morning Walk/Jog",
-                "Evening Park / Sports",
-                "School Drop-off / Pick-up",
-                "Mostly Indoors",
-            ],
+            options=OUTDOOR_OPTIONS,
             help="Helps schedule safe outdoor or indoor-alternative windows.",
         )
         has_purifier = st.checkbox(
@@ -160,7 +180,7 @@ def render_sidebar() -> Dict[str, Any]:
         )
         budget_pref = st.radio(
             "Solution Preference",
-            options=["Zero-Cost & DIY First", "Balanced (Low-Cost + Gadgets)"],
+            options=BUDGET_OPTIONS,
             help="Choose whether to prioritize free/DIY indoor hacks or include affordable gadgets.",
         )
 
@@ -175,7 +195,7 @@ def render_sidebar() -> Dict[str, Any]:
     return {
         "high_contrast": high_contrast,
         "large_text": large_text,
-        "city": city.strip() or "Delhi NCR",
+        "city": city.strip() or DEFAULT_CITY,
         "aqi": aqi,
         "aqi_status": aqi_status,
         "members": members,
@@ -212,10 +232,11 @@ def render_plan_dashboard(plan: AirQualityPlan, city: str, aqi: int, api_key: st
             help="Estimated weekly carbon emission savings from adopting the suggested swaps.",
         )
     with col4:
-        pdf_bytes = generate_pdf_report(city, aqi, plan)
+        if st.session_state.pdf_bytes is None:
+            st.session_state.pdf_bytes = generate_pdf_report(city, aqi, plan)
         st.download_button(
             label="📄 Download PDF Plan",
-            data=pdf_bytes,
+            data=st.session_state.pdf_bytes,
             file_name=f"VayuShield_Plan_{city.replace(' ', '_')}.pdf",
             mime="application/pdf",
             use_container_width=True,
@@ -287,7 +308,7 @@ def render_plan_dashboard(plan: AirQualityPlan, city: str, aqi: int, api_key: st
             with st.chat_message("assistant"):
                 with st.spinner("Thinking..."):
                     try:
-                        client = get_genai_client(api_key)
+                        client = get_cached_genai_client(api_key)
                         chat_prompt = (
                             f"You are VayuShield AI. User's profile:\n"
                             f"{st.session_state.user_context}\n\n"
@@ -321,9 +342,8 @@ def main() -> None:
     init_session_state()
     profile = render_sidebar()
 
-    # Inject WCAG accessibility CSS, skip link, and main landmark
     st.markdown(
-        get_accessibility_css(
+        get_cached_accessibility_css(
             high_contrast=profile["high_contrast"],
             large_text=profile["large_text"],
         ),
@@ -359,7 +379,7 @@ def main() -> None:
 
         with st.spinner("Analyzing local smog conditions & crafting your family action plan..."):
             try:
-                client = get_genai_client(api_key)
+                client = get_cached_genai_client(api_key)
                 response = generate_with_fallback(
                     client,
                     contents=prompt,
@@ -371,6 +391,9 @@ def main() -> None:
                 )
                 plan_data = AirQualityPlan.model_validate_json(response.text)
                 st.session_state.plan = plan_data
+                st.session_state.pdf_bytes = generate_pdf_report(
+                    profile["city"], profile["aqi"], plan_data
+                )
                 st.session_state.chat_history = []
             except Exception as exc:
                 if "503" in str(exc) or "429" in str(exc):
@@ -402,4 +425,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-    

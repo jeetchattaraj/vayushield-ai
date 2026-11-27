@@ -1,7 +1,9 @@
 """Core business logic, Gemini API client with fallback, and PDF generation for VayuShield AI."""
 
+import logging
 import time
-from typing import Any, Optional, Tuple
+from typing import Any, Final, Optional, Tuple
+
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 from google import genai
@@ -9,7 +11,23 @@ from google.genai import types
 
 from schemas import AirQualityPlan
 
-MODELS_TO_TRY = ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
+logger = logging.getLogger(__name__)
+
+MODELS_TO_TRY: Final[Tuple[str, ...]] = ("gemini-3.5-flash-lite", "gemini-2.5-flash")
+MAX_RETRIES_PER_MODEL: Final[int] = 2
+BASE_RETRY_DELAY_SECONDS: Final[float] = 1.0
+
+PDF_CHAR_REPLACEMENTS: Final[dict[str, str]] = {
+    "—": "-",
+    "–": "-",
+    "’": "'",
+    "‘": "'",
+    "“": '"',
+    "”": '"',
+    "•": "-",
+    "₂": "2",
+    "₹": "Rs. ",
+}
 
 
 def get_genai_client(api_key: str) -> genai.Client:
@@ -35,7 +53,7 @@ def generate_with_fallback(
     """Call Gemini generate_content with automatic retry and model fallback.
 
     Handles 404 (unavailable model) by skipping to the next model, and 429/503
-    (rate limit / high traffic) by retrying with a short backoff.
+    (rate limit / high traffic) by retrying with exponential backoff.
 
     Args:
         client: Initialized GenAI client.
@@ -50,7 +68,7 @@ def generate_with_fallback(
     """
     last_error: Optional[Exception] = None
     for model_name in MODELS_TO_TRY:
-        for _ in range(2):
+        for attempt in range(MAX_RETRIES_PER_MODEL):
             try:
                 return client.models.generate_content(
                     model=model_name,
@@ -61,11 +79,14 @@ def generate_with_fallback(
                 last_error = exc
                 err_str = str(exc)
                 if "404" in err_str:
+                    logger.warning("Model %s unavailable (404), trying fallback.", model_name)
                     break
                 if "503" in err_str or "429" in err_str:
-                    time.sleep(1.5)
+                    delay = BASE_RETRY_DELAY_SECONDS * (attempt + 1)
+                    logger.warning("Transient error on %s, retrying in %.1fs.", model_name, delay)
+                    time.sleep(delay)
                     continue
-                raise exc
+                raise
     if last_error is not None:
         raise last_error
     raise RuntimeError("No models available in MODELS_TO_TRY.")
@@ -102,19 +123,8 @@ def clean_pdf_text(text: str) -> str:
     Returns:
         Latin-1 safe text string.
     """
-    replacements = {
-        "—": "-",
-        "–": "-",
-        "’": "'",
-        "‘": "'",
-        "“": '"',
-        "”": '"',
-        "•": "-",
-        "₂": "2",
-        "₹": "Rs. ",
-    }
     cleaned = text
-    for old, new in replacements.items():
+    for old, new in PDF_CHAR_REPLACEMENTS.items():
         cleaned = cleaned.replace(old, new)
     return cleaned.encode("latin-1", "ignore").decode("latin-1")
 
