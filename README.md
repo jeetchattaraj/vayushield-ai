@@ -18,6 +18,6 @@
 
 ## 🚀 Local Setup
 ```bash
-git clone [https://github.com/jeetchattaraj/vayushield-ai.git](https://github.com/jeetchattaraj/vayushield-ai.git)
+git clone https://github.com/jeetchattaraj/vayushield-ai.git
 cd vayushield-ai
 pip install -r requirements.txt
