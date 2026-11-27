@@ -91,7 +91,10 @@ def get_api_key() -> str:
 
 
 def get_genai_client(api_key: str):
-    return genai.Client(api_key=api_key)
+    return genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(api_version="v1beta"),
+    )
 
 def clean_pdf_text(text: str) -> str:
     replacements = {
