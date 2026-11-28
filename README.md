@@ -1,5 +1,7 @@
 # 🛡️ VayuShield AI — Urban Air Quality Assistant
 
+🚀 **Live Demo:** [Try VayuShield AI here](https://vayushield-ai.streamlit.app/)
+
 **VayuShield AI** is a GenAI-powered assistant built for **PromptWars Challenge 6** to help families and urban communities navigate severe winter smog and air pollution. It delivers hyper-practical, low-emission daily routines, indoor air quality hacks, and sustainable alternatives—while clearly explaining the direct health and environmental impact of every choice.
 
 ## ✨ Key Features
